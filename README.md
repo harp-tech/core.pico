@@ -1,6 +1,6 @@
 # Harp Pico Core
 
-An RP2040 and RP2350 (ARM) Harp Core that implements the [Harp Protocol](https://harp-tech.org/protocol/BinaryProtocol-8bit.html) to serve as the basis of a custom Harp device.
+An RP2040 and RP2350 (ARM) Harp Core (with experimental support for the [WCH CH32H417](#using-this-library-on-the-wch-ch32h417) over USB3 SuperSpeed) that implements the [Harp Protocol](https://harp-tech.org/protocol/BinaryProtocol-8bit.html) to serve as the basis of a custom Harp device.
 
 ## Features
 * Synchronization to an external Harp Clock Synchronizer signal
@@ -99,6 +99,82 @@ At this point you do one of the following:
 * flash with [picotool](https://github.com/raspberrypi/picotool)
 
 ---
+
+# Using this Library on the WCH CH32H417
+> [!WARNING]
+> CH32H417 support is experimental and has not yet been thoroughly tested.
+
+The CH32H417 port (V3F core) talks to the PC as a USB CDC-ACM serial device over the chip's **USB3 SuperSpeed (USBSS)** controller.
+If a SuperSpeed link can't be trained (USB2-only host, cable, or hub), it falls back to the USBHS controller at High/Full Speed automatically.
+The Harp Core API is the same as on the Pico.
+
+## Prerequisites
+* A RISC-V GCC: [xPack riscv-none-elf-gcc](https://xpack-dev-tools.github.io/riscv-none-elf-gcc-xpack/) or the MounRiver Studio toolchain (`riscv-wch-elf-`).
+* WCH's CH32H417 EVT, which provides the device headers, peripheral library, startup code, and linker script. Clone [openwch/ch32h417](https://github.com/openwch/ch32h417); this repo does not redistribute those files.
+* CMake 3.13+ and a build tool such as Make or Ninja.
+
+### Installing the RISC-V Toolchain
+The port is built and checked with [xPack riscv-none-elf-gcc 14.2.0-3](https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/tag/v14.2.0-3).
+It's a self-contained archive, so it doesn't need root access or a system-wide install.
+
+On Linux (x64) or macOS:
+````
+mkdir -p ~/opt && cd ~/opt
+# Linux x64. Use linux-arm64, darwin-arm64 (Apple Silicon), or darwin-x64 as needed.
+curl -LO https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v14.2.0-3/xpack-riscv-none-elf-gcc-14.2.0-3-linux-x64.tar.gz
+tar xf xpack-riscv-none-elf-gcc-14.2.0-3-linux-x64.tar.gz
+~/opt/xpack-riscv-none-elf-gcc-14.2.0-3/bin/riscv-none-elf-gcc --version
+````
+On macOS, if Gatekeeper blocks the binaries, run `xattr -dr com.apple.quarantine ~/opt/xpack-riscv-none-elf-gcc-14.2.0-3`.
+
+On Windows, download `xpack-riscv-none-elf-gcc-14.2.0-3-win32-x64.zip` from the same release page and extract it, for example to `C:\xpack`.
+
+Alternatively, install it with [xpm](https://xpack.github.io/xpm/) (`xpm install --global @xpack-dev-tools/riscv-none-elf-gcc@14.2.0-3`), or use the `riscv-wch-elf-` toolchain bundled with [MounRiver Studio](http://www.mounriver.com/).
+
+To point the build at the toolchain, do one of the following:
+* Pass `-DRISCV_TOOLCHAIN_PATH=<toolchain>/bin` to CMake.
+* Set the environment variable: `export RISCV_TOOLCHAIN_PATH=~/opt/xpack-riscv-none-elf-gcc-14.2.0-3/bin`.
+* Add that `bin` directory to your `PATH`.
+
+The toolchain file auto-detects the `riscv-none-elf-`, `riscv-wch-elf-`, `riscv32-unknown-elf-`, and `riscv64-unknown-elf-` prefixes.
+
+### Getting the EVT
+````
+git clone --depth 1 https://github.com/openwch/ch32h417.git ~/opt/ch32h417
+````
+Then pass `-DCH32H417_EVT_PATH=$HOME/opt/ch32h417/EVT/EXAM/SRC` to CMake.
+
+## Building
+Set `HARP_PLATFORM=CH32H417` and use the provided toolchain file.
+See [examples/harp_c_app_example_ch32h417](./examples/harp_c_app_example_ch32h417) for a complete project:
+````
+cd examples/harp_c_app_example_ch32h417
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=../../firmware/cmake/ch32h417_toolchain.cmake \
+      -DCH32H417_EVT_PATH=/path/to/ch32h417/EVT/EXAM/SRC \
+      -DRISCV_TOOLCHAIN_PATH=/path/to/toolchain/bin
+cmake --build build
+````
+The build produces `.elf`, `.hex`, and `.bin` files. Flash them with WCH-LinkUtility or `wlink`.
+Your application links the same `harp_c_app`/`harp_core` and `harp_sync` targets, and calls `harp_ch32h417_add_executable_outputs(<target>)`. This adds the startup code and linker script.
+
+CMake options:
+* `CH32H417_EVT_PATH` (required): the EVT `EXAM/SRC` directory.
+* `CH32H417_USER_CONFIG_DIR`: a directory with your `ch32h417_conf.h`, `system_ch32h417.c`, and `system_ch32h417.h`. Defaults to the EVT's `USBSS/DEVICE/CH372Device/V3F/User`, which sets up the clocks for a **25 MHz HSE**.
+* `CH32H417_LINKER_SCRIPT`: defaults to the EVT's `Link_v3f.ld`.
+
+Compile definitions:
+* `USBD_VID`, `USBD_PID`: replace the WCH defaults with your own IDs.
+* `USBD_MANUFACTURER`, `USBD_PRODUCT`, `USBD_MAX_POWER_MA`.
+* `HARP_CH32_CDC_TX_BUFSIZE`: TX ring size, a power of 2; default 4096.
+* `HARP_CH32_UNIQUE_ID_ADDR`: default `0x1FFFF7E8`.
+* `HARP_CH32_TIMER_CLK_HZ`: overrides the auto-detected TIM9/TIM12 clock.
+* `HARP_CH32_WCH_INTERRUPT_FAST`: define this when using WCH's GCC to use `interrupt("WCH-Interrupt-fast")` ISRs.
+
+## Application Requirements
+* At the start of `main()`, call `SystemInit()` and `SystemAndCoreClockUpdate()`, then `__libc_init_array()` (WCH's startup code doesn't run C++ static constructors). Create the `HarpCApp`/`HarpCore` afterwards, because it starts the USB stack.
+* Synchronizer: call `HarpSynchronizer::init(USARTx, rx_port, rx_pin, rx_af)`, and route the USART's interrupt with `HARP_SYNC_USART_IRQ_HANDLER(USARTx_IRQHandler)`.
+* Reserved by the core: TIM9 (64-bit microsecond timebase), TIM12 (USB3→USB2 fallback timer), USBSS, and USBHS, along with their interrupt handlers.
+* Writing `1` to the reset-to-bootloader bit reboots into the WCH system bootloader (`SystemReset_StartMode(Start_Mode_BOOT)`).
 
 # Using Bonsai
 Native packages exist in Bonsai for communicating with devices that speak Harp protocol.
