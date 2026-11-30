@@ -262,7 +262,6 @@ void HarpCore::send_harp_reply(msg_type_t reply_type, uint8_t reg_name,
     msg_header_t header{reply_type, raw_length, reg_name, 255,
                         reg_type_t(std::to_underlying(HAS_TIMESTAMP) |
                                    std::to_underlying(payload_type))};
-    // Update timestamp before sending data in case we are sending the timestamp.
     self->set_timestamp_regs(harp_time_us);
 #ifdef DEBUG_HARP_MSG_OUT
     printf("Sending msg: \r\n");
@@ -364,6 +363,8 @@ void HarpCore::write_timestamp_second(msg_t& msg)
     // altering the number of elapsed microseconds.
     uint64_t set_time_microseconds = uint64_t(seconds) * 1'000'000ULL;
 #if defined(PICO_RP2040) // use 2040-specific integer hardware divider.
+    // This fn will never be called in an ISR context, so we don't need to
+    // save hw divider state.
     uint64_t curr_microseconds;
     uint64_t curr_seconds = divmod_u64u64_rem(harp_time_us_64(), 1'000'000ULL,
                                               &curr_microseconds);

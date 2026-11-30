@@ -18,7 +18,7 @@
 #include <pico/bootrom.h>
 
 // Project version
-inline constexpr semver_t PICO_CORE_VERSION = {1, 1, 1};
+inline constexpr semver_t PICO_CORE_VERSION = {1, 1, 2};
 
 // Version of the Harp Protocol that this library most closely implements.
 inline constexpr semver_t HARP_PROTOCOL = {2, 0, 0};
@@ -524,6 +524,8 @@ private:
         // Recompute next whole second (in [us]) based on synchronized time.
         // Round *up* to the nearest whole second.
 #if defined(PICO_RP2040) // Use 2040-specific integer hardware divider.
+        // This fn will never be called in an ISR context, so we don't need to
+        // save hw divider state.
         uint64_t remainder;
         uint64_t quotient = divmod_u64u64_rem(curr_harp_time_us, 1'000'000ULL,
                                               &remainder);
@@ -637,8 +639,13 @@ private:
         // Note: Update microseconds first.
     #if defined(PICO_RP2040) // use 2040-specific integer hardware divider.
         uint64_t leftover_microseconds;
+        // Note: Because functions that call this function *may* be called in an
+        // interrupt context, we must push/pop hardware divider state.
+        hw_divider_state_t divider_state;
+        hw_divider_save_state(&divider_state);
         uint64_t curr_seconds = divmod_u64u64_rem(harp_time_us, 1'000'000UL,
                                                   &leftover_microseconds);
+        hw_divider_restore_state(&divider_state);
         self->regs_.R_TIMESTAMP_SECOND = uint32_t(curr_seconds); // will not overflow.
         self->regs_.R_TIMESTAMP_MICRO = uint16_t(leftover_microseconds >> 5);
     #else
