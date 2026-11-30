@@ -5,17 +5,9 @@
 #include <reg_spec.h>
 #include <core_registers.h>
 #include <harp_synchronizer.h>
-#include <arm_regs.h>
 #include <cstring> // for memcpy
-#include <tusb.h>
 #include <utility> // for std::to_underlying
-
-// Pico-specific includes.
-#include <hardware/structs/timer.h>
-#include <pico/divider.h> // for fast hardware division with remainder.
-#include <hardware/timer.h>
-#include <pico/unique_id.h>
-#include <pico/bootrom.h>
+#include <harp_platform.h> // Platform-specific (Pico, CH32H417) includes.
 
 // Project version
 inline constexpr semver_t PICO_CORE_VERSION = {1, 1, 2};

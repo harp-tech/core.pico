@@ -26,4 +26,6 @@ If the build folder already exists, from within it invoke `cmake ..` like above.
 Then invoke `make` as usual.
 
 ## Implementation Details
-TODO
+Platform-specific code sits behind `inc/harp_platform.h`:
+* `harp_platform_pico.h`: RP2040/RP2350 (pico-sdk + TinyUSB). This is the default.
+* `harp_platform_ch32h417.h`: WCH CH32H417. It uses the standalone USB3/USB2 CDC-ACM driver in `src/ch32h417/` and is selected with `-DHARP_PLATFORM=CH32H417` (see `cmake/`).

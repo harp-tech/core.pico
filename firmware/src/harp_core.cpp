@@ -17,7 +17,7 @@ HarpCore::HarpCore(uint16_t who_am_i, semver_t firmware, semver_t hardware,
                    const char name[],
                    const uint8_t tag[],
                    const uint8_t interface_hash[])
-:regs_{who_am_i, HARP_PROTOCOL, firmware, hardware, name, tag, RPI_CORE_ID,
+:regs_{who_am_i, HARP_PROTOCOL, firmware, hardware, name, tag, HARP_PLATFORM_CORE_ID,
        interface_hash},
  rx_buffer_index_{0}, total_bytes_read_{rx_buffer_index_}, new_msg_{false},
  set_visual_indicators_fn_{nullptr}, handle_r_clock_config_write_fn_{nullptr},
@@ -29,7 +29,7 @@ HarpCore::HarpCore(uint16_t who_am_i, semver_t firmware, semver_t hardware,
     // Create a pointer to the first (and one-and-only) instance created.
     if (self == nullptr)
         self = this;
-    tusb_init();
+    harp::platform::usb_init();
     // Initialize next heartbeat.
     update_next_heartbeat_from_curr_harp_time_us(harp_time_us_64());
 }
@@ -43,7 +43,7 @@ void HarpCore::reset_app()
 
 void HarpCore::run()
 {
-    tud_task();
+    harp::platform::usb_task();
     update_state();
     update_app_state(); // Does nothing unless a derived class implements it.
     process_cdc_input();
@@ -88,7 +88,7 @@ void HarpCore::process_cdc_input()
     // TODO: scan for partial messages.
     // Fetch all data in the serial port. If it's at least a header's worth,
     // check the payload size and keep reading up to the end of the packet.
-    if (not tud_cdc_available())
+    if (not harp::platform::cdc_available())
         return;
     // If the header has arrived, only read up to the full payload so we can
     // process one message at a time.
@@ -100,8 +100,8 @@ void HarpCore::process_cdc_input()
         // Read only the remainder of a single harp message.
         max_bytes_to_read = header.msg_size() - total_bytes_read_;
     }
-    uint32_t bytes_read = tud_cdc_read(&(rx_buffer_[rx_buffer_index_]),
-                                       max_bytes_to_read);
+    uint32_t bytes_read = harp::platform::cdc_read(
+        &(rx_buffer_[rx_buffer_index_]), max_bytes_to_read);
     rx_buffer_index_ += bytes_read;
     // See if we have a message header's worth of data yet. Baily early if not.
     if (total_bytes_read_ < sizeof(msg_header_t))
@@ -158,7 +158,7 @@ void HarpCore::update_state(bool force, op_mode_t forced_next_state)
     // Use 32-bit time representation since we are updating short intervals.
     uint64_t harp_time_us = harp_time_us_64();
     uint32_t time_us = harp_to_system_us_32(harp_time_us);
-    bool tud_cdc_is_connected = tud_cdc_connected(); // Compute this once.
+    bool tud_cdc_is_connected = harp::platform::cdc_connected(); // Compute this once.
     bool is_synced = self->is_synced(); // Compute this once
     // Preserve flag value when synced; clear flag if we unsync.
     self->sync_handled_ = is_synced?
@@ -285,20 +285,20 @@ void HarpCore::send_harp_reply(msg_type_t reply_type, uint8_t reg_name,
     {
         uint8_t& byte = *(((uint8_t*)(&header))+i);
         checksum += byte;
-        tud_cdc_write_char(byte);
+        harp::platform::cdc_write_char(byte);
     }
     // Push most-recently-updated timestamp.
     for (uint8_t i = 0; i < sizeof(self->regs_.R_TIMESTAMP_SECOND); ++i)
     {
         uint8_t& byte = *(((uint8_t*)(&self->regs_.R_TIMESTAMP_SECOND)) + i);
         checksum += byte;
-        tud_cdc_write_char(byte);
+        harp::platform::cdc_write_char(byte);
     }
     for (uint8_t i = 0; i < sizeof(self->regs_.R_TIMESTAMP_MICRO); ++i)
     {
         uint8_t& byte = *(((uint8_t*)(&self->regs_.R_TIMESTAMP_MICRO)) + i);
         checksum += byte;
-        tud_cdc_write_char(byte);
+        harp::platform::cdc_write_char(byte);
     }
     // TODO: should we lockout global interrupts to prevent reg data from
     //  changing underneath us?
@@ -307,13 +307,13 @@ void HarpCore::send_harp_reply(msg_type_t reply_type, uint8_t reg_name,
         const volatile uint8_t& byte = *(((uint8_t*)data) + i);
         checksum += byte;
     }
-    tud_cdc_write((const void*)data, num_bytes);
-    tud_cdc_write_char(checksum); // push the checksum.
-    tud_cdc_write_flush();  // Send usb packet, even if not full.
+    harp::platform::cdc_write((const void*)data, num_bytes);
+    harp::platform::cdc_write_char(checksum); // push the checksum.
+    harp::platform::cdc_write_flush();  // Send usb packet, even if not full.
     // Call tud_task to handle case we issue multiple harp replies in a row.
     // FIXME: a better way might be to check tinyusb's internal buffer's
     // remaining space.
-    tud_task();
+    harp::platform::usb_task();
 }
 
 void HarpCore::read_reg_generic(uint8_t reg_name)
@@ -443,8 +443,8 @@ void HarpCore::write_reset_dev(msg_t& msg)
     // Reset if specified to do so.
     if (cmd.UPDATE_FIRMWARE)
     {
-#if defined(PICO_RP2040) || defined(PICO_RP2350)
-        reset_usb_boot(0,0); // Does not return.
+#if defined(HARP_PLATFORM_HAS_BOOTLOADER_RESET)
+        harp::platform::reset_to_bootloader(); // Does not return.
 #else
     #pragma warning("Boot-to-DFU-mode via Harp Protocol not supported for this device.")
 #endif
@@ -479,12 +479,10 @@ void HarpCore::read_uuid(uint8_t reg_name)
 {
     if (HarpCore::is_muted())
         return;
-#if defined(PICO_RP2040) || defined(PICO_RP2350)
+#if defined(HARP_PLATFORM_HAS_UNIQUE_ID)
     // Populate this register on callback because pico-sdk API returns
     // inconsistent results if called pre-main.
-    pico_unique_board_id_t unique_id;
-    pico_get_unique_board_id(&unique_id);
-    memcpy((void*)(&self->regs_.R_UUID[8]), &(unique_id.id), sizeof(unique_id.id));
+    harp::platform::get_unique_id((uint8_t*)(&self->regs_.R_UUID[8]));
 #else
 #pragma warning("Harp Core Register UUID not autodetected for this board.")
 #endif

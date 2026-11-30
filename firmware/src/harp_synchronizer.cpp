@@ -1,5 +1,44 @@
 #include <harp_synchronizer.h>
 
+#if defined(HARP_PLATFORM_CH32H417)
+HarpSynchronizer::HarpSynchronizer(USART_TypeDef* usart, GPIO_TypeDef* rx_port,
+                                   uint16_t rx_pin, uint8_t rx_af)
+:uart_id_{usart}, packet_index_{0}, sync_data_{0, 0, 0, 0},
+ state_{RECEIVE_HEADER_0}, new_timestamp_{false}, offset_us_64_{0},
+ has_synced_{false}
+{
+    // Create a pointer to the first (and one-and-only) instance created.
+    if (self == nullptr)
+        self = this;
+    // The offset is computed against the system timebase.
+    harp_ch32_timebase_init();
+    // Setup the RX pin.
+    harp_ch32_gpio_clock_enable(rx_port);
+    for (uint8_t pin_source = 0; pin_source < 16; ++pin_source)
+    {
+        if (rx_pin & (1u << pin_source))
+            GPIO_PinAFConfig(rx_port, pin_source, rx_af);
+    }
+    GPIO_InitTypeDef gpio_init{};
+    gpio_init.GPIO_Pin = rx_pin;
+    gpio_init.GPIO_Mode = GPIO_Mode_IN_FLOATING;
+    GPIO_Init(rx_port, &gpio_init);
+    // Setup usart (RX only).
+    IRQn_Type usart_irq = harp_ch32_usart_clock_enable(usart);
+    USART_InitTypeDef usart_init{};
+    usart_init.USART_BaudRate = HARP_SYNC_BAUDRATE;
+    usart_init.USART_WordLength = USART_WordLength_8b;
+    usart_init.USART_StopBits = USART_StopBits_1;
+    usart_init.USART_Parity = HARP_SYNC_PARITY;
+    usart_init.USART_HardwareFlowControl = USART_HardwareFlowControl_None;
+    usart_init.USART_Mode = USART_Mode_Rx;
+    USART_Init(usart, &usart_init);
+    // Enable RX-based interrupts.
+    USART_ITConfig(usart, USART_IT_RXNE, ENABLE);
+    NVIC_EnableIRQ(usart_irq);
+    USART_Cmd(usart, ENABLE);
+}
+#else
 
 HarpSynchronizer::HarpSynchronizer(uart_inst_t* uart_id, uint8_t uart_rx_pin)
 :uart_id_{uart_id}, packet_index_{0}, sync_data_{0, 0, 0, 0},
@@ -28,15 +67,26 @@ HarpSynchronizer::HarpSynchronizer(uart_inst_t* uart_id, uint8_t uart_rx_pin)
     // Enable RX-based interrupts.
     uart_set_irq_enables(uart_id_, true, false);
 }
+#endif
 
 HarpSynchronizer::~HarpSynchronizer(){self = nullptr;}
 
+#if defined(HARP_PLATFORM_CH32H417)
+HarpSynchronizer& HarpSynchronizer::init(USART_TypeDef* usart,
+                                         GPIO_TypeDef* rx_port,
+                                         uint16_t rx_pin, uint8_t rx_af)
+{
+    static HarpSynchronizer synchronizer(usart, rx_port, rx_pin, rx_af);
+    return synchronizer;
+}
+#else
 HarpSynchronizer& HarpSynchronizer::init(uart_inst_t* uart_id,
                                          uint8_t uart_rx_pin)
 {
     static HarpSynchronizer synchronizer(uart_id, uart_rx_pin);
     return synchronizer;
 }
+#endif
 
 void HarpSynchronizer::uart_rx_callback()
 {
@@ -46,9 +96,9 @@ void HarpSynchronizer::uart_rx_callback()
     uint8_t new_byte;
     // This State machine "ticks" every time we receive at least one new byte.
     // Handle next-state/output logic.
-    while (uart_is_readable(self->uart_id_) and not self->new_timestamp_)
+    while (uart_rx_readable() and not self->new_timestamp_)
     {
-        new_byte = uart_getc(self->uart_id_);
+        new_byte = uart_rx_getc();
         #ifdef DEBUG
         //printf("state: %d | byte: 0x%x\r\n", self->state_, new_byte);
         #endif
