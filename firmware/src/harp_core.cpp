@@ -262,7 +262,6 @@ void HarpCore::send_harp_reply(msg_type_t reply_type, uint8_t reg_name,
     msg_header_t header{reply_type, raw_length, reg_name, 255,
                         reg_type_t(std::to_underlying(HAS_TIMESTAMP) |
                                    std::to_underlying(payload_type))};
-    // Update timestamp before sending data in case we are sending the timestamp.
     self->set_timestamp_regs(harp_time_us);
 #ifdef DEBUG_HARP_MSG_OUT
     printf("Sending msg: \r\n");
