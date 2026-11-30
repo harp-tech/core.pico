@@ -364,6 +364,8 @@ void HarpCore::write_timestamp_second(msg_t& msg)
     // altering the number of elapsed microseconds.
     uint64_t set_time_microseconds = uint64_t(seconds) * 1'000'000ULL;
 #if defined(PICO_RP2040) // use 2040-specific integer hardware divider.
+    // This fn will never be called in an ISR context, so we don't need to
+    // save hw divider state.
     uint64_t curr_microseconds;
     uint64_t curr_seconds = divmod_u64u64_rem(harp_time_us_64(), 1'000'000ULL,
                                               &curr_microseconds);
